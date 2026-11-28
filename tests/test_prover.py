@@ -168,5 +168,40 @@ class LLMClientTests(unittest.TestCase):
         srv.shutdown()
 
 
+class MultiProviderTests(unittest.TestCase):
+    def test_openai_compatible_client_and_env_build(self):
+        from rsi.llm import OpenAICompatClient, build_llm_from_env
+        seen = {}
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a): pass
+            def do_POST(self):
+                seen["auth"] = self.headers.get("Authorization"); self.rfile.read(int(self.headers["Content-Length"]))
+                body = json.dumps({"choices": [{"message": {"content": "OK from groq-like"}}]}).encode()
+                self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+        srv = HTTPServer(("127.0.0.1", 0), H); threading.Thread(target=srv.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{srv.server_address[1]}"
+        old = {k: os.environ.get(k) for k in ("RSI_LLM_PROVIDERS", "GROQ_API_KEY", "GROQ_BASE_URL", "GEMINI_API_KEY", "CUSTOM_API_KEY", "CUSTOM_BASE_URL", "CUSTOM_MODEL")}
+        try:
+            os.environ.update(RSI_LLM_PROVIDERS="gemini,groq,custom", GROQ_API_KEY="KEY1", GROQ_BASE_URL=base,
+                              CUSTOM_API_KEY="KEY2", CUSTOM_BASE_URL=base, CUSTOM_MODEL="m")
+            os.environ.pop("GEMINI_API_KEY", None)
+            llm = build_llm_from_env(os.path.join(tempfile.mkdtemp(), "u.json"))
+            self.assertEqual([c.name for c in llm.clients], ["groq", "custom"])         # providers without keys are skipped
+            self.assertEqual(llm.complete("hi"), "OK from groq-like"); self.assertEqual(seen["auth"], "Bearer KEY1")
+        finally:
+            srv.shutdown()
+            for k, v in old.items():
+                os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+
+    def test_failover_moves_on_and_cools_down_broken_provider(self):
+        class Broken:
+            name = "broken"; calls = 0
+            def complete(self, *a, **k): Broken.calls += 1; raise LLMError("HTTP 404")
+        f = FailoverLLM([Broken(), MockLLM(["a", "b", "c"])], cooldown=600)
+        self.assertEqual(f.complete("x"), "a"); self.assertEqual(f.complete("x"), "b"); self.assertEqual(Broken.calls, 1)   # not retried while cooling down
+        g = FailoverLLM([Broken()], cooldown=600)
+        with self.assertRaises(LLMError): g.complete("x")
+
+
 if __name__ == "__main__":
     unittest.main()

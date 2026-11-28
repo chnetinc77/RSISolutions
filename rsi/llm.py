@@ -1,5 +1,6 @@
 """Free-tier LLM clients (stdlib only) with failover, spacing and hard daily request caps.
 
+Providers: gemini, groq, mistral, cerebras, openrouter, custom (any OpenAI-compatible: CUSTOM_API_KEY/CUSTOM_BASE_URL/CUSTOM_MODEL).
 Keys come from the environment only (never from the repository or logs):
   GEMINI_API_KEY (+ optional GEMINI_MODELS="gemini-3-flash-preview,gemini-flash-latest", GEMINI_DAILY_CAP, GEMINI_MIN_INTERVAL)
   GROQ_API_KEY, OPENROUTER_API_KEY, MISTRAL_API_KEY (OpenAI-compatible; optional *_MODEL, *_DAILY_CAP)
@@ -138,9 +139,21 @@ class OpenAICompatClient:
         raise LLMError(f"{self.name} failed")
 
 
+def _list_openai_models(self):
+    req = urllib.request.Request(f"{self.base}/models", headers={"Authorization": f"Bearer {self.key}"})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return [m.get("id", "") for m in json.loads(r.read().decode()).get("data", [])]
+
+
+OpenAICompatClient.list_models = _list_openai_models
+
+
 class FailoverLLM:
-    def __init__(self, clients):
-        self.clients = clients
+    """Tries providers in order. A provider that errors is skipped for `cooldown` seconds; one that hit its
+    daily cap is skipped until the cap resets (the cap check is cheap and happens before any request)."""
+
+    def __init__(self, clients, cooldown=600):
+        self.clients, self.cooldown, self.down = clients, cooldown, {}
 
     @property
     def available(self):
@@ -149,14 +162,20 @@ class FailoverLLM:
     def complete(self, prompt, system=None, temperature=0.4, max_tokens=8192):
         if not self.clients:
             raise LLMError("no LLM provider configured (set GEMINI_API_KEY)")
+        now = time.time()
+        key = lambda c: getattr(c, "name", id(c))  # noqa: E731
+        order = [c for c in self.clients if self.down.get(key(c), 0) <= now]
+        if not order:                                   # everyone is cooling down: retry the one that recovers first
+            order = sorted(self.clients, key=lambda c: self.down.get(key(c), 0))[:1]
         budget_hits, last = 0, None
-        for c in self.clients:
+        for c in order:
             try:
                 return c.complete(prompt, system, temperature, max_tokens)
             except LLMBudget as e:
                 budget_hits += 1
                 last = e
             except LLMError as e:
+                self.down[key(c)] = time.time() + self.cooldown
                 last = e
         if budget_hits == len(self.clients):
             raise LLMBudget("all providers reached their daily cap")
@@ -167,7 +186,7 @@ def build_llm_from_env(usage_path=None):
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     usage = Usage(usage_path or os.path.join(root, "memory", "llm_usage.json"))
     clients = []
-    order = [x.strip() for x in os.environ.get("RSI_LLM_PROVIDERS", "gemini,groq,openrouter,mistral").split(",") if x.strip()]
+    order = [x.strip() for x in os.environ.get("RSI_LLM_PROVIDERS", "gemini,groq,mistral,cerebras,openrouter,custom").split(",") if x.strip()]
     for p in order:
         key = os.environ.get(f"{p.upper()}_API_KEY")
         if not key:
@@ -179,8 +198,10 @@ def build_llm_from_env(usage_path=None):
         else:
             defaults = {"groq": ("https://api.groq.com/openai/v1", "openai/gpt-oss-120b"),
                         "openrouter": ("https://openrouter.ai/api/v1", "openrouter/free"),
-                        "mistral": ("https://api.mistral.ai/v1", "mistral-small-latest")}
-            if p in defaults:
+                        "mistral": ("https://api.mistral.ai/v1", "mistral-small-latest"),
+                        "cerebras": ("https://api.cerebras.ai/v1", "gpt-oss-120b"),
+                        "custom": (os.environ.get("CUSTOM_BASE_URL", ""), os.environ.get("CUSTOM_MODEL", ""))}
+            if p in defaults and defaults[p][0] and defaults[p][1]:
                 clients.append(OpenAICompatClient(p, key, os.environ.get(f"{p.upper()}_BASE_URL", defaults[p][0]),
                                                   os.environ.get(f"{p.upper()}_MODEL", defaults[p][1]), usage, cap))
     return FailoverLLM(clients)

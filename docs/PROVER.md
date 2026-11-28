@@ -24,3 +24,10 @@ keep billing disabled on the Google project. Only public problem text and Lean c
 ## Learning signal
 Proofs are rare, so the bandit mostly sees zero reward; `llm_decompose` earns partial credit for a skeleton that compiles. Parameter tuning (temperature, repair rounds)
 only changes search effort, never what is accepted: acceptance is decided solely by Lean.
+
+## More free providers (automatic failover)
+Order is `RSI_LLM_PROVIDERS` (default `gemini,groq,mistral,cerebras,openrouter,custom`); providers without a key are skipped.
+When one reaches its daily cap (`<NAME>_DAILY_CAP`, default 200) or errors, the next is used; an erroring provider is skipped for 10 minutes.
+Add keys with `bash scripts/add_key.sh GROQ_API_KEY` (hidden prompt, stored in /root/rsi.env, chmod 600), then `python3 -m rsi llm-test`
+to test every provider separately and list model names; override a model with e.g. `GROQ_MODEL=...` in /root/rsi.env.
+Any other OpenAI-compatible service: `CUSTOM_API_KEY`, `CUSTOM_BASE_URL`, `CUSTOM_MODEL`.

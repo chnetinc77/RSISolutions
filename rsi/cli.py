@@ -131,16 +131,20 @@ def main(argv=None):
         from .llm import build_llm_from_env
         llm = build_llm_from_env()
         if not llm.available:
-            print("no key found: put GEMINI_API_KEY=... in /root/rsi.env (chmod 600)")
+            print("no key found: add one with  bash scripts/add_key.sh GEMINI_API_KEY")
             sys.exit(1)
         for cl in llm.clients:
-            print("provider:", cl.name, "models:", getattr(cl, "models", getattr(cl, "model", "")))
+            print(f"== {cl.name}: model(s) {getattr(cl, 'models', getattr(cl, 'model', ''))}")
+            try:
+                print("   reply:", cl.complete("Reply with the single word OK.", temperature=0.0, max_tokens=16).strip()[:40])
+            except Exception as e:  # noqa: BLE001
+                print("   FAILED:", type(e).__name__, str(e)[:120])
             if hasattr(cl, "list_models"):
                 try:
-                    print("  available flash models:", [m for m in cl.list_models() if "flash" in m][:8])
+                    ids = cl.list_models()
+                    print("   some available models:", [m for m in ids if cl.name != "gemini" or "flash" in m][:12])
                 except Exception as e:  # noqa: BLE001
-                    print("  could not list models:", type(e).__name__)
-        print("reply:", llm.complete("Reply with the single word OK.", temperature=0.0, max_tokens=16).strip()[:40])
+                    print("   could not list models:", type(e).__name__)
     elif a.cmd == "export":
         print("\n".join(mem.export_jsonl(os.path.join(ROOT, "memory", "export"))))
 
