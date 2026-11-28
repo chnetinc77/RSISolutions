@@ -22,7 +22,7 @@ import json
 from fractions import Fraction
 
 from rsi.problem import Arm, ClaimSpec, ExperimentResult, Problem, Report
-from rsi.slp import project, slp, slp_available, slp_search
+from rsi.slp import project, slp, slp_available, slp_pipeline, slp_search
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 INDEP = os.path.join(ROOT, "verifiers", "erdos_min_overlap_independent.py")
@@ -197,6 +197,9 @@ class MinOverlap(Problem):
             Arm("slp_fresh", params={"restarts": 6, "slp_iters": 150, "delta": 0.05, "n_fresh": 52, "mode": "fresh"},
                 tunable={"restarts": (2, 40), "n_fresh": (40, 64), "delta": (0.01, 0.1)},
                 description="sequential linear programming from random starts (Haugland-style)"),
+            Arm("slp_pipeline", params={"restarts": 12, "top_k": 4, "slp_iters": 150, "delta": 0.05, "n_fresh": 50, "mode": "pipeline"},
+                tunable={"restarts": (4, 60), "top_k": (2, 10), "n_fresh": (40, 64)},
+                description="many restarts, then refine the top basins at double resolution and keep the best"),
             Arm("slp_hop", params={"restarts": 4, "slp_iters": 150, "delta": 0.03, "sigma": 0.03, "mode": "hop"},
                 tunable={"restarts": (1, 30), "sigma": (0.005, 0.2), "delta": (0.01, 0.1)},
                 description="sequential LP from noisy copies of the best step function"),
@@ -246,7 +249,12 @@ class MinOverlap(Problem):
                                         {"n": len(h), "a": to_ints(h), "S": exact_S(to_ints(h)), "improved": False}, extra={"sleep": 600})
             canary = bool(params.get("canary"))
             start = None if (not params.get("start") and not canary) else h
-            h = slp_search(start, params["mode"], int(params["restarts"]) if not canary else 1, float(params.get("sigma", 0.0)),
+            if params["mode"] == "pipeline":
+                h = slp_pipeline(int(params["restarts"]) if not canary else 1, int(params.get("top_k", 4)) if not canary else 1,
+                                 float(params["delta"]), int(params["slp_iters"]) if not canary else 15,
+                                 int(params.get("n_fresh", 50)) if not canary else 12, seed)
+            else:
+              h = slp_search(start, params["mode"], int(params["restarts"]) if not canary else 1, float(params.get("sigma", 0.0)),
                            float(params["delta"]), int(params["slp_iters"]) if not canary else 15,
                            int(params.get("n_fresh", 52)) if not canary else 12, seed)
         elif arm == "anneal_pairs":

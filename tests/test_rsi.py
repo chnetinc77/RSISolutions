@@ -223,6 +223,16 @@ class ErdosMinOverlapTests(unittest.TestCase):
         b = eo.slp_search(None, "fresh", 4, 0.0, 0.05, 15, 21, seed=5, workers=2)
         self.assertEqual(a, b); self.assertEqual(len(a) % 2, 0)             # same answer on 1 or 2 workers; 21 -> 20 pieces
 
+    @unittest.skipUnless(__import__("importlib").util.find_spec("scipy") is not None, "scipy not installed")
+    def test_pipeline_is_worker_independent_and_verified(self):
+        from rsi.slp import slp_pipeline
+        a = slp_pipeline(3, 2, 0.05, 20, 12, seed=3, workers=1); b = slp_pipeline(3, 2, 0.05, 20, 12, seed=3, workers=2)
+        self.assertEqual(a, b); self.assertEqual(len(a), 24)                      # 12 pieces refined to 24
+        prob = load_problems(os.path.join(ROOT, "problems"))["erdos_min_overlap"]
+        mem, eng = engine({prob.id: prob}); mem.set_state(prob.id, "scale", 0.2)
+        o = eng.step(prob.id, force_arm="slp_pipeline")
+        self.assertEqual(o["claims"], ["verified"], o)
+
     def test_canary_rejects_invalid_witness(self):
         from rsi.problem import ExperimentResult
         prob = load_problems(os.path.join(ROOT, "problems"))["erdos_min_overlap"]; eo = self.eo

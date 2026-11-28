@@ -106,3 +106,31 @@ def slp_search(start, mode, restarts, sigma, delta, slp_iters, n_fresh, seed, wo
     else:
         res = [_slp_job(j) for j in jobs]
     return min(res, key=lambda r: (r[0], r[1]))[2]
+
+
+def _refine_job(args):
+    """Upsample one candidate (each piece split in two) and polish it with SLP. Deterministic."""
+    import numpy as np
+    idx, h, delta, slp_iters = args
+    h2 = np.repeat(np.array(h, dtype=float), 2)
+    h2, v2 = slp(h2, slp_iters, delta)
+    return float(v2), idx, [float(x) for x in h2]
+
+
+def slp_pipeline(restarts, top_k, delta, slp_iters, n_fresh, seed, workers=None):
+    """Population approach: many cheap restarts at n_fresh pieces, then refine the TOP-K distinct basins at
+    twice the resolution (some basins improve a lot only after refinement), return the best refined one."""
+    workers = workers or int(os.environ.get("RSI_WORKERS", "1"))
+
+    def run_all(fn, jobs):
+        if workers > 1 and len(jobs) > 1:
+            import multiprocessing as mp
+            with mp.get_context("fork").Pool(min(workers, len(jobs))) as pool:
+                return pool.map(fn, jobs)
+        return [fn(j) for j in jobs]
+
+    stage1 = run_all(_slp_job, [(None, "fresh", i, seed, 0.0, delta, slp_iters, n_fresh) for i in range(restarts)])
+    stage1.sort(key=lambda r: (r[0], r[1]))
+    top = stage1[:max(1, top_k)]
+    stage2 = run_all(_refine_job, [(i, h, 0.02, max(60, slp_iters // 2)) for (_, i, h) in top])
+    return min(stage2, key=lambda r: (r[0], r[1]))[2]
