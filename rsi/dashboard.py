@@ -66,25 +66,34 @@ def publish(mem: Memory, problems: dict, outdir: str) -> str:
 
 
 def publish_live(mem: Memory, problems: dict, root: str) -> str:
-    """Push the current snapshot to a one-commit `live-data` branch (no Vercel redeploy needed;
-    the static site polls it).  Returns 'pushed' or 'unchanged'."""
+    """Push the current snapshot to a one-commit branch that the static site polls.
+
+    Default: branch `live-data` of this repo.  If RSI_LIVE_REMOTE is set (recommended) it pushes to branch `main`
+    of that SEPARATE repo, so Vercel (connected only to the main repo) never builds anything for these pushes.
+    Returns 'pushed' or 'unchanged'."""
     import fcntl
     lock = open(os.path.join(root, ".live-data.lock"), "w")
     fcntl.flock(lock, fcntl.LOCK_EX)
     snap = snapshot(mem, problems)
     live = os.path.join(root, ".live-data")
+    remote_override = os.environ.get("RSI_LIVE_REMOTE", "").strip()
+    branch = "main" if remote_override else "live-data"
 
     def git(*a, check=True, cwd=live):
         return subprocess.run(["git", *a], cwd=cwd, capture_output=True, text=True, check=check)
 
+    url = remote_override or git("remote", "get-url", "origin", cwd=root).stdout.strip()
+    if os.path.isdir(os.path.join(live, ".git")):
+        cur = git("remote", "get-url", "origin", check=False).stdout.strip()
+        if cur != url:                                    # target changed: start a fresh working copy
+            shutil.rmtree(live, ignore_errors=True)
     if not os.path.isdir(os.path.join(live, ".git")):
-        url = git("remote", "get-url", "origin", cwd=root).stdout.strip()
-        r = subprocess.run(["git", "clone", "-q", "--branch", "live-data", "--single-branch", url, live], capture_output=True, text=True)
+        r = subprocess.run(["git", "clone", "-q", "--branch", branch, "--single-branch", url, live], capture_output=True, text=True)
         if r.returncode != 0:
             shutil.rmtree(live, ignore_errors=True)
             os.makedirs(live)
             git("init", "-q")
-            git("checkout", "-q", "--orphan", "live-data")
+            git("checkout", "-q", "--orphan", branch)
             git("remote", "add", "origin", url)
         for key in ("user.name", "user.email"):
             val = git("config", key, check=False, cwd=root).stdout.strip()
@@ -93,7 +102,8 @@ def publish_live(mem: Memory, problems: dict, root: str) -> str:
     path = os.path.join(live, "state.json")
     if os.path.isfile(path):
         try:
-            old = json.load(open(path))
+            with open(path) as fh:
+                old = json.load(fh)
             old.pop("generated_at", None)
             if old == json.loads(json.dumps(snap, default=str)):
                 return "unchanged"
@@ -106,7 +116,7 @@ def publish_live(mem: Memory, problems: dict, root: str) -> str:
     git("add", "state.json")
     has_head = git("rev-parse", "--verify", "HEAD", check=False).returncode == 0
     git("commit", "-q", *(["--amend"] if has_head else []), "-m", "live data")
-    git("push", "-q", "--force", "-u", "origin", "live-data")
+    git("push", "-q", "--force", "-u", "origin", branch)
     return "pushed"
 
 

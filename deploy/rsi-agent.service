@@ -4,6 +4,7 @@ After=network.target
 
 [Service]
 Environment=HOME=/root
+EnvironmentFile=-/root/rsi.env
 Environment=RSI_WORKERS=2
 Environment=PYTHONUNBUFFERED=1
 WorkingDirectory=/root/rsisolutions

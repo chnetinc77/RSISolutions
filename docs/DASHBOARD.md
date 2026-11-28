@@ -27,3 +27,8 @@ Everything in `state.json`: problem statements, strategies, experiment summaries
 
 ## Styling
 Colours and fonts are CSS variables at the top of `web/style.css`. To match flsilabs.space exactly, copy its colour and font values into those variables.
+
+## Live data and Vercel deployment limits
+Pushing live data to a branch of the Vercel-connected repo makes Vercel build a deployment for every push (the free plan allows about 100 a day) and can block real deployments.
+Therefore set `RSI_LIVE_REMOTE=https://github.com/<you>/rsi-live-data.git` in /root/rsi.env (a separate public repo that is NOT imported into Vercel). The agents push one rewritten commit
+every ~2 minutes to its `main`; `web/config.js` reads `https://raw.githubusercontent.com/<you>/rsi-live-data/main/state.json`. Expect 1-5 minutes of latency (GitHub caching).

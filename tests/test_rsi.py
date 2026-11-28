@@ -160,6 +160,25 @@ class LivePublishTests(unittest.TestCase):
         self.assertEqual(state["problems"][0]["id"], "toy_goldbach"); self.assertTrue(state["events"]); self.assertTrue(state["agents"])
 
 
+class LiveRemoteTests(unittest.TestCase):
+    def test_live_data_can_go_to_a_separate_repo(self):
+        import subprocess
+        from rsi.dashboard import publish_live
+        d = tempfile.mkdtemp(); env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+        run = lambda *a, cwd=d: subprocess.run(a, cwd=cwd, check=True, capture_output=True, text=True, env=env)
+        run("git", "init", "-q", "--bare", "main.git"); run("git", "init", "-q", "--bare", "livedata.git"); run("git", "clone", "-q", "main.git", "work")
+        work = os.path.join(d, "work"); run("git", "config", "user.name", "t", cwd=work); run("git", "config", "user.email", "t@t", cwd=work)
+        probs = {p.id: p for p in toy.get_problems()}; mem = Memory(os.path.join(d, "m.sqlite")); Engine(mem, probs, target_seconds=1).run("toy_goldbach", 1)
+        os.environ["RSI_LIVE_REMOTE"] = os.path.join(d, "livedata.git")
+        try:
+            self.assertEqual(publish_live(mem, probs, work), "pushed")
+            self.assertEqual(run("git", "--git-dir", os.path.join(d, "livedata.git"), "rev-list", "--count", "main").stdout.strip(), "1")
+            heads = run("git", "--git-dir", os.path.join(d, "main.git"), "branch", "-a").stdout.strip()
+            self.assertEqual(heads, "")                                     # the main repo got NO live-data branch at all
+        finally:
+            os.environ.pop("RSI_LIVE_REMOTE", None)
+
+
 class DashboardTests(unittest.TestCase):
     def test_api(self):
         d = tempfile.mkdtemp(); db = os.path.join(d, "m.sqlite"); mem = Memory(db)

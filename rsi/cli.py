@@ -31,7 +31,7 @@ def main(argv=None):
     sub.add_parser("problems")
     r = sub.add_parser("run"); r.add_argument("problem"); r.add_argument("--steps", type=int, default=1)
     r.add_argument("--target-seconds", type=float, default=20.0); r.add_argument("--arm"); r.add_argument("--seed", type=int, default=0)
-    r.add_argument("--forever", action="store_true"); r.add_argument("--live", action="store_true", help="push live dashboard data"); r.add_argument("--live-interval", type=int, default=60); r.add_argument("--mem-limit-mb", type=int, default=5000)
+    r.add_argument("--forever", action="store_true"); r.add_argument("--live", action="store_true", help="push live dashboard data"); r.add_argument("--live-interval", type=int, default=120); r.add_argument("--mem-limit-mb", type=int, default=5000)
     d = sub.add_parser("dashboard"); d.add_argument("--host", default="127.0.0.1"); d.add_argument("--port", type=int, default=8787)
     sub.add_parser("status"); sub.add_parser("claims"); sub.add_parser("verify-journal")
     rp = sub.add_parser("replay"); rp.add_argument("experiment", type=int)
