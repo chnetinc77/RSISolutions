@@ -1,6 +1,7 @@
 import json, os, stat, sys, tempfile, threading, unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+os.environ.pop("RSI_LIVE_REMOTE", None)
 sys.path.insert(0, ROOT)
 from rsi import lean
 from rsi.engine import Engine
@@ -175,7 +176,7 @@ class MultiProviderTests(unittest.TestCase):
         class H(BaseHTTPRequestHandler):
             def log_message(self, *a): pass
             def do_POST(self):
-                seen["auth"] = self.headers.get("Authorization"); self.rfile.read(int(self.headers["Content-Length"]))
+                seen["auth"] = self.headers.get("Authorization"); seen["ua"] = self.headers.get("User-Agent"); self.rfile.read(int(self.headers["Content-Length"]))
                 body = json.dumps({"choices": [{"message": {"content": "OK from groq-like"}}]}).encode()
                 self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
         srv = HTTPServer(("127.0.0.1", 0), H); threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -187,7 +188,7 @@ class MultiProviderTests(unittest.TestCase):
             os.environ.pop("GEMINI_API_KEY", None)
             llm = build_llm_from_env(os.path.join(tempfile.mkdtemp(), "u.json"))
             self.assertEqual([c.name for c in llm.clients], ["groq", "custom"])         # providers without keys are skipped
-            self.assertEqual(llm.complete("hi"), "OK from groq-like"); self.assertEqual(seen["auth"], "Bearer KEY1")
+            self.assertEqual(llm.complete("hi"), "OK from groq-like"); self.assertEqual(seen["auth"], "Bearer KEY1"); self.assertNotIn("Python-urllib", seen["ua"])   # custom agent, not the one firewalls block
         finally:
             srv.shutdown()
             for k, v in old.items():

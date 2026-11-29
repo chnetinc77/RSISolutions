@@ -50,8 +50,11 @@ class Usage:
             json.dump(d, f)
 
 
+UA = {"User-Agent": "rsi-solutions/0.2 (research agent; +https://github.com/chnetinc77/RSISolutions)"}   # some providers' firewalls reject Python's default agent (HTTP 403)
+
+
 def _post(url, payload, headers, timeout=120):
-    req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers={"Content-Type": "application/json", **headers}, method="POST")
+    req = urllib.request.Request(url, data=json.dumps(payload).encode(), headers={"Content-Type": "application/json", **UA, **headers}, method="POST")
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return json.loads(r.read().decode())
 
@@ -104,7 +107,7 @@ class GeminiClient:
         raise LLMError(f"gemini failed ({last_err})")
 
     def list_models(self):
-        req = urllib.request.Request(f"{self.base}/models?pageSize=200", headers={"x-goog-api-key": self.key})
+        req = urllib.request.Request(f"{self.base}/models?pageSize=200", headers={**UA, "x-goog-api-key": self.key})
         with urllib.request.urlopen(req, timeout=60) as r:
             return [m["name"].split("/")[-1] for m in json.loads(r.read().decode()).get("models", [])]
 
@@ -115,6 +118,7 @@ class OpenAICompatClient:
         self._last = 0.0
 
     def complete(self, prompt, system=None, temperature=0.4, max_tokens=8192):
+        last_err = "no attempt"
         for attempt in range(3):
             self.usage.reserve(self.name, self.cap)
             wait = self.min_interval - (time.time() - self._last)
@@ -126,21 +130,29 @@ class OpenAICompatClient:
                 out = _post(f"{self.base}/chat/completions", {"model": self.model, "messages": msgs, "temperature": temperature, "max_tokens": max_tokens},
                             {"Authorization": f"Bearer {self.key}"})
             except urllib.error.HTTPError as e:
+                try:
+                    detail = json.loads(e.read().decode()).get("error", {}).get("message", "")[:140]
+                except Exception:  # noqa: BLE001
+                    detail = ""
+                last_err = f"HTTP {e.code} {detail}".strip()
                 if e.code in (429, 500, 502, 503, 504):
                     time.sleep(min(60, 10 * (attempt + 1)))
                     continue
-                raise LLMError(f"{self.name} HTTP {e.code}") from None
+                raise LLMError(f"{self.name} {last_err}") from None
             except Exception as e:  # noqa: BLE001
+                last_err = type(e).__name__
                 time.sleep(5)
                 continue
             text = ((out.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
             if text.strip():
                 return text
-        raise LLMError(f"{self.name} failed")
+            last_err = "empty reply (a reasoning model may need a larger max_tokens)"
+            break                                           # retrying the same request will not help
+        raise LLMError(f"{self.name} failed ({last_err})")
 
 
 def _list_openai_models(self):
-    req = urllib.request.Request(f"{self.base}/models", headers={"Authorization": f"Bearer {self.key}"})
+    req = urllib.request.Request(f"{self.base}/models", headers={**UA, "Authorization": f"Bearer {self.key}"})
     with urllib.request.urlopen(req, timeout=60) as r:
         return [m.get("id", "") for m in json.loads(r.read().decode()).get("data", [])]
 

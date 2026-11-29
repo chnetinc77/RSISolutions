@@ -136,7 +136,7 @@ def main(argv=None):
         for cl in llm.clients:
             print(f"== {cl.name}: model(s) {getattr(cl, 'models', getattr(cl, 'model', ''))}")
             try:
-                print("   reply:", cl.complete("Reply with the single word OK.", temperature=0.0, max_tokens=16).strip()[:40])
+                print("   reply:", cl.complete("Reply with the single word OK.", temperature=0.0, max_tokens=800).strip()[:40])
             except Exception as e:  # noqa: BLE001
                 print("   FAILED:", type(e).__name__, str(e)[:120])
             if hasattr(cl, "list_models"):

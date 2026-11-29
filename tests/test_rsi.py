@@ -1,5 +1,6 @@
 import json, os, sys, tempfile, threading, unittest, urllib.request
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+os.environ.pop("RSI_LIVE_REMOTE", None)   # never let tests touch the real live-data repo
 sys.path.insert(0, ROOT); sys.path.insert(0, os.path.join(ROOT, "tests"))
 from rsi.engine import Engine
 from rsi.memory import Memory
