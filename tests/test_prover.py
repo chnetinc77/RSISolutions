@@ -225,6 +225,22 @@ class MultiProviderTests(unittest.TestCase):
             for k, v in old.items():
                 os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
 
+    def test_gemma_gets_system_prompt_inside_the_user_message(self):
+        bodies = []
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a): pass
+            def do_POST(self):
+                bodies.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+                body = json.dumps({"candidates": [{"content": {"parts": [{"text": "OK"}]}}]}).encode()
+                self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+        srv = HTTPServer(("127.0.0.1", 0), H); threading.Thread(target=srv.serve_forever, daemon=True).start()
+        u = Usage(os.path.join(tempfile.mkdtemp(), "u.json")); base = f"http://127.0.0.1:{srv.server_address[1]}"
+        GeminiClient("K", u, ["gemma-4-31b-it"], base, cap=5, min_interval=0, name="g1").complete("PROMPT", system="SYS")
+        GeminiClient("K", u, ["gemini-3-flash"], base, cap=5, min_interval=0, name="g2").complete("PROMPT", system="SYS")
+        srv.shutdown()
+        self.assertNotIn("systemInstruction", bodies[0]); self.assertIn("SYS", bodies[0]["contents"][0]["parts"][0]["text"])
+        self.assertIn("systemInstruction", bodies[1])
+
     def test_pacing_model_is_skipped_for_a_ready_one(self):
         class Pausing:
             name = "slow"; calls = 0

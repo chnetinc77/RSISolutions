@@ -97,9 +97,10 @@ class GeminiClient:
                 if wait > 0:
                     time.sleep(wait)
                 self._last = time.time()
-                body = {"contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                text_in = (f"{system}\n\n{prompt}" if system and "gemma" in model.lower() else prompt)   # Gemma models take no system instruction
+                body = {"contents": [{"role": "user", "parts": [{"text": text_in}]}],
                         "generationConfig": {"temperature": temperature, "maxOutputTokens": min(max_tokens, self.max_out)}}
-                if system:
+                if system and "gemma" not in model.lower():
                     body["systemInstruction"] = {"parts": [{"text": system}]}
                 try:
                     out = _post(f"{self.base}/models/{model}:generateContent", body, {"x-goog-api-key": self.key})

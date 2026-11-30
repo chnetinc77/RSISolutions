@@ -145,7 +145,7 @@ def main(argv=None):
                 listed.add(prov)
                 try:
                     ids = cl.list_models()
-                    print("   some available models:", [m for m in ids if prov != "gemini" or "flash" in m][:40])
+                    print("   some available models:", [m for m in ids if prov != "gemini" or "flash" in m or "gemma" in m][:40])
                 except Exception as e:  # noqa: BLE001
                     print("   could not list models:", type(e).__name__)
     elif a.cmd == "export":
