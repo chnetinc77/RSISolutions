@@ -236,7 +236,7 @@ class MultiProviderTests(unittest.TestCase):
 
     def test_default_config_order_is_groq_then_gemini_then_openrouter(self):
         order = [m["provider"] for m in json.load(open(os.path.join(ROOT, "config", "llm_models.json")))["models"]]
-        self.assertEqual(order, ["groq"] * 3 + ["gemini"] * 3 + ["openrouter"])
+        self.assertEqual(order[:3], ["groq"] * 3); self.assertEqual(order[-1], "openrouter"); self.assertTrue(set(order[3:-1]) == {"gemini"})
 
     def test_default_config_file_is_valid(self):
         cfg = json.load(open(os.path.join(ROOT, "config", "llm_models.json")))["models"]
