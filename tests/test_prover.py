@@ -181,9 +181,9 @@ class MultiProviderTests(unittest.TestCase):
                 self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
         srv = HTTPServer(("127.0.0.1", 0), H); threading.Thread(target=srv.serve_forever, daemon=True).start()
         base = f"http://127.0.0.1:{srv.server_address[1]}"
-        old = {k: os.environ.get(k) for k in ("RSI_LLM_PROVIDERS", "GROQ_API_KEY", "GROQ_BASE_URL", "GEMINI_API_KEY", "CUSTOM_API_KEY", "CUSTOM_BASE_URL", "CUSTOM_MODEL")}
+        old = {k: os.environ.get(k) for k in ("RSI_MODELS_FILE", "RSI_LLM_PROVIDERS", "GROQ_API_KEY", "GROQ_BASE_URL", "GEMINI_API_KEY", "CUSTOM_API_KEY", "CUSTOM_BASE_URL", "CUSTOM_MODEL")}
         try:
-            os.environ.update(RSI_LLM_PROVIDERS="gemini,groq,custom", GROQ_API_KEY="KEY1", GROQ_BASE_URL=base,
+            os.environ.update(RSI_MODELS_FILE="none", RSI_LLM_PROVIDERS="gemini,groq,custom", GROQ_API_KEY="KEY1", GROQ_BASE_URL=base,
                               CUSTOM_API_KEY="KEY2", CUSTOM_BASE_URL=base, CUSTOM_MODEL="m")
             os.environ.pop("GEMINI_API_KEY", None)
             llm = build_llm_from_env(os.path.join(tempfile.mkdtemp(), "u.json"))
@@ -193,6 +193,56 @@ class MultiProviderTests(unittest.TestCase):
             srv.shutdown()
             for k, v in old.items():
                 os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+
+    def test_config_file_gives_each_model_its_own_limits_and_clamps_output(self):
+        from rsi.llm import build_llm_from_env
+        seen = {"bodies": []}
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a): pass
+            def do_POST(self):
+                seen["bodies"].append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+                body = json.dumps({"choices": [{"message": {"content": "ok"}}], "usage": {"total_tokens": 1000}}).encode()
+                self.send_response(200); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+        srv = HTTPServer(("127.0.0.1", 0), H); threading.Thread(target=srv.serve_forever, daemon=True).start()
+        d = tempfile.mkdtemp(); cfg = os.path.join(d, "m.json")
+        json.dump({"models": [
+            {"provider": "groq", "model": "m1", "rpd": 50, "tpd": 1500, "tpm": 0, "max_out": 300, "min_interval": 0},
+            {"provider": "groq", "model": "m2", "rpd": 50, "tpd": 0, "tpm": 0, "max_out": 300, "min_interval": 0},
+            {"provider": "mistral", "model": "x", "rpd": 5}]}, open(cfg, "w"))
+        old = {k: os.environ.get(k) for k in ("RSI_MODELS_FILE", "GROQ_API_KEY", "GROQ_BASE_URL", "MISTRAL_API_KEY")}
+        try:
+            os.environ.update(RSI_MODELS_FILE=cfg, GROQ_API_KEY="K", GROQ_BASE_URL=f"http://127.0.0.1:{srv.server_address[1]}")
+            os.environ.pop("MISTRAL_API_KEY", None)
+            llm = build_llm_from_env(os.path.join(d, "u.json"))
+            self.assertEqual([c.name for c in llm.clients], ["groq:m1", "groq:m2"])        # mistral skipped (no key)
+            for _ in range(2): llm.complete("p", max_tokens=8000)                          # m1 uses 2 x 1000 tokens
+            self.assertTrue(all(b["max_tokens"] == 300 for b in seen["bodies"]))           # output clamped to max_out
+            llm.complete("p")                                                              # m1 now over its 1500 token/day -> m2
+            self.assertEqual([b["model"] for b in seen["bodies"]], ["m1", "m1", "m2"])
+            u = Usage(os.path.join(d, "u.json")); self.assertEqual(u.tokens("groq:m1"), 2000); self.assertEqual(u.count("groq:m2"), 1)
+        finally:
+            srv.shutdown()
+            for k, v in old.items():
+                os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+
+    def test_pacing_model_is_skipped_for_a_ready_one(self):
+        class Pausing:
+            name = "slow"; calls = 0
+            def ready_in(self): return 40.0
+            def complete(self, *a, **k): Pausing.calls += 1; return "slow"
+        f = FailoverLLM([Pausing(), MockLLM(["fast"])])
+        self.assertEqual(f.complete("x"), "fast"); self.assertEqual(Pausing.calls, 0)        # the ready model went first
+        self.assertEqual(FailoverLLM([Pausing()]).complete("x"), "slow")                     # but a pausing one is still used if alone
+
+    def test_default_config_order_is_groq_then_gemini_then_openrouter(self):
+        order = [m["provider"] for m in json.load(open(os.path.join(ROOT, "config", "llm_models.json")))["models"]]
+        self.assertEqual(order, ["groq"] * 3 + ["gemini"] * 3 + ["openrouter"])
+
+    def test_default_config_file_is_valid(self):
+        cfg = json.load(open(os.path.join(ROOT, "config", "llm_models.json")))["models"]
+        self.assertTrue(cfg and all({"provider", "model", "rpd"} <= set(m) for m in cfg))
+        for m in cfg:   # reply + prompt headroom must fit inside the tokens-per-minute limit
+            if m.get("tpm"): self.assertLess(m["max_out"] + 2500, m["tpm"] + 1)
 
     def test_failover_moves_on_and_cools_down_broken_provider(self):
         class Broken:

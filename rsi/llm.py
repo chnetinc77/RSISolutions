@@ -26,6 +26,8 @@ class LLMBudget(LLMError):
 
 
 class Usage:
+    """Per-day request and token counters, one entry per provider/model name (file-backed)."""
+
     def __init__(self, path):
         self.path = path
 
@@ -35,19 +37,36 @@ class Usage:
                 d = json.load(f)
         except Exception:  # noqa: BLE001
             d = {}
-        return d if d.get("date") == str(date.today()) else {"date": str(date.today()), "counts": {}}
+        if d.get("date") != str(date.today()):
+            d = {"date": str(date.today()), "counts": {}, "tokens": {}}
+        d.setdefault("tokens", {})
+        return d
 
-    def count(self, provider):
-        return self._load()["counts"].get(provider, 0)
-
-    def reserve(self, provider, cap):
-        d = self._load()
-        if d["counts"].get(provider, 0) >= cap:
-            raise LLMBudget(f"{provider}: daily cap {cap} reached")
-        d["counts"][provider] = d["counts"].get(provider, 0) + 1
+    def _save(self, d):
         os.makedirs(os.path.dirname(os.path.abspath(self.path)), exist_ok=True)
         with open(self.path, "w") as f:
             json.dump(d, f)
+
+    def count(self, name):
+        return self._load()["counts"].get(name, 0)
+
+    def tokens(self, name):
+        return self._load()["tokens"].get(name, 0)
+
+    def reserve(self, name, cap, tpd=0):
+        d = self._load()
+        if d["counts"].get(name, 0) >= cap:
+            raise LLMBudget(f"{name}: daily request cap {cap} reached")
+        if tpd and d["tokens"].get(name, 0) >= tpd:
+            raise LLMBudget(f"{name}: daily token cap {tpd} reached")
+        d["counts"][name] = d["counts"].get(name, 0) + 1
+        self._save(d)
+
+    def add_tokens(self, name, n):
+        if n:
+            d = self._load()
+            d["tokens"][name] = d["tokens"].get(name, 0) + int(n)
+            self._save(d)
 
 
 UA = {"User-Agent": "rsi-solutions/0.2 (research agent; +https://github.com/chnetinc77/RSISolutions)"}   # some providers' firewalls reject Python's default agent (HTTP 403)
@@ -62,8 +81,9 @@ def _post(url, payload, headers, timeout=120):
 class GeminiClient:
     name = "gemini"
 
-    def __init__(self, key, usage, models=None, base=None, cap=200, min_interval=6.0):
+    def __init__(self, key, usage, models=None, base=None, cap=200, min_interval=6.0, name=None, tpd=0, tpm=0, max_out=8192):
         self.key, self.usage, self.cap, self.min_interval = key, usage, cap, min_interval
+        self.name, self.tpd, self.tpm, self.max_out, self._next_ok = name or "gemini", tpd, tpm, max_out, 0.0
         self.models = models or ["gemini-3-flash-preview", "gemini-flash-latest", "gemini-3.1-flash-lite-preview"]
         self.base = (base or "https://generativelanguage.googleapis.com/v1beta").rstrip("/")
         self._last = 0.0
@@ -72,13 +92,13 @@ class GeminiClient:
         last_err = None
         for model in self.models:
             for attempt in range(3):
-                self.usage.reserve(self.name, self.cap)
-                wait = self.min_interval - (time.time() - self._last)
+                self.usage.reserve(self.name, self.cap, self.tpd)
+                wait = max(self.min_interval - (time.time() - self._last), self._next_ok - time.time())
                 if wait > 0:
                     time.sleep(wait)
                 self._last = time.time()
                 body = {"contents": [{"role": "user", "parts": [{"text": prompt}]}],
-                        "generationConfig": {"temperature": temperature, "maxOutputTokens": max_tokens}}
+                        "generationConfig": {"temperature": temperature, "maxOutputTokens": min(max_tokens, self.max_out)}}
                 if system:
                     body["systemInstruction"] = {"parts": [{"text": system}]}
                 try:
@@ -99,12 +119,20 @@ class GeminiClient:
                     last_err = type(e).__name__
                     time.sleep(5)
                     continue
+                used = int((out.get("usageMetadata") or {}).get("totalTokenCount") or 0)
+                self.usage.add_tokens(self.name, used)
+                if self.tpm and used:
+                    self._next_ok = time.time() + 60.0 * used / self.tpm
                 parts = (((out.get("candidates") or [{}])[0].get("content") or {}).get("parts")) or []
                 text = "".join(p.get("text", "") for p in parts)
                 if text.strip():
                     return text
                 last_err = "empty response"
         raise LLMError(f"gemini failed ({last_err})")
+
+    def ready_in(self):
+        now = time.time()
+        return max(0.0, self.min_interval - (now - self._last), self._next_ok - now)
 
     def list_models(self):
         req = urllib.request.Request(f"{self.base}/models?pageSize=200", headers={**UA, "x-goog-api-key": self.key})
@@ -113,21 +141,22 @@ class GeminiClient:
 
 
 class OpenAICompatClient:
-    def __init__(self, name, key, base, model, usage, cap=200, min_interval=3.0):
+    def __init__(self, name, key, base, model, usage, cap=200, min_interval=3.0, tpd=0, tpm=0, max_out=8192):
         self.name, self.key, self.base, self.model, self.usage, self.cap, self.min_interval = name, key, base.rstrip("/"), model, usage, cap, min_interval
+        self.tpd, self.tpm, self.max_out, self._next_ok = tpd, tpm, max_out, 0.0
         self._last = 0.0
 
     def complete(self, prompt, system=None, temperature=0.4, max_tokens=8192):
         last_err = "no attempt"
         for attempt in range(3):
-            self.usage.reserve(self.name, self.cap)
-            wait = self.min_interval - (time.time() - self._last)
+            self.usage.reserve(self.name, self.cap, self.tpd)
+            wait = max(self.min_interval - (time.time() - self._last), self._next_ok - time.time())
             if wait > 0:
                 time.sleep(wait)
             self._last = time.time()
             msgs = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": prompt}]
             try:
-                out = _post(f"{self.base}/chat/completions", {"model": self.model, "messages": msgs, "temperature": temperature, "max_tokens": max_tokens},
+                out = _post(f"{self.base}/chat/completions", {"model": self.model, "messages": msgs, "temperature": temperature, "max_tokens": min(max_tokens, self.max_out)},
                             {"Authorization": f"Bearer {self.key}"})
             except urllib.error.HTTPError as e:
                 try:
@@ -143,12 +172,24 @@ class OpenAICompatClient:
                 last_err = type(e).__name__
                 time.sleep(5)
                 continue
+            used = int((out.get("usage") or {}).get("total_tokens") or 0)
+            self.usage.add_tokens(self.name, used)
+            if self.tpm and used:
+                self._next_ok = time.time() + 60.0 * used / self.tpm
             text = ((out.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
             if text.strip():
                 return text
             last_err = "empty reply (a reasoning model may need a larger max_tokens)"
             break                                           # retrying the same request will not help
         raise LLMError(f"{self.name} failed ({last_err})")
+
+
+def _ready_in(self):
+    now = time.time()
+    return max(0.0, self.min_interval - (now - self._last), self._next_ok - now)
+
+
+OpenAICompatClient.ready_in = _ready_in
 
 
 def _list_openai_models(self):
@@ -179,6 +220,8 @@ class FailoverLLM:
         order = [c for c in self.clients if self.down.get(key(c), 0) <= now]
         if not order:                                   # everyone is cooling down: retry the one that recovers first
             order = sorted(self.clients, key=lambda c: self.down.get(key(c), 0))[:1]
+        rdy = lambda c: getattr(c, "ready_in", lambda: 0.0)()  # noqa: E731
+        order = [c for c in order if rdy(c) <= 0] + [c for c in order if rdy(c) > 0]   # a model that is pausing is tried last
         budget_hits, last = 0, None
         for c in order:
             try:
@@ -194,7 +237,7 @@ class FailoverLLM:
         raise LLMError(str(last))
 
 
-def build_llm_from_env(usage_path=None):
+def _build_legacy(usage_path=None):
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     usage = Usage(usage_path or os.path.join(root, "memory", "llm_usage.json"))
     clients = []
@@ -217,6 +260,42 @@ def build_llm_from_env(usage_path=None):
                 clients.append(OpenAICompatClient(p, key, os.environ.get(f"{p.upper()}_BASE_URL", defaults[p][0]),
                                                   os.environ.get(f"{p.upper()}_MODEL", defaults[p][1]), usage, cap))
     return FailoverLLM(clients)
+
+
+_BASES = {"groq": "https://api.groq.com/openai/v1", "openrouter": "https://openrouter.ai/api/v1",
+          "mistral": "https://api.mistral.ai/v1", "cerebras": "https://api.cerebras.ai/v1"}
+
+
+def _build_from_config(path, usage_path=None):
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    usage = Usage(usage_path or os.path.join(root, "memory", "llm_usage.json"))
+    with open(path) as f:
+        models = json.load(f)["models"]
+    clients = []
+    for m in models:
+        prov = m["provider"].lower()
+        key = os.environ.get(f"{prov.upper()}_API_KEY")
+        if not key:
+            continue
+        name = f"{prov}:{m['model']}"
+        kw = dict(tpd=int(m.get("tpd", 0)), tpm=int(m.get("tpm", 0)), max_out=int(m.get("max_out", 8192)))
+        if prov == "gemini":
+            clients.append(GeminiClient(key, usage, [m["model"]], os.environ.get("GEMINI_BASE_URL"), int(m.get("rpd", 200)),
+                                        float(m.get("min_interval", 6)), name=name, **kw))
+        else:
+            base = os.environ.get(f"{prov.upper()}_BASE_URL") or _BASES.get(prov, "")
+            if base:
+                clients.append(OpenAICompatClient(name, key, base, m["model"], usage, int(m.get("rpd", 200)), float(m.get("min_interval", 3)), **kw))
+    return FailoverLLM(clients)
+
+
+def build_llm_from_env(usage_path=None):
+    """Models, limits and order come from config/llm_models.json (override: RSI_MODELS_FILE; 'none' = legacy env mode)."""
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    path = os.environ.get("RSI_MODELS_FILE", os.path.join(root, "config", "llm_models.json"))
+    if path != "none" and os.path.isfile(path):
+        return _build_from_config(path, usage_path)
+    return _build_legacy(usage_path)
 
 
 class MockLLM:

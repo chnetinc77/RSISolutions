@@ -133,16 +133,19 @@ def main(argv=None):
         if not llm.available:
             print("no key found: add one with  bash scripts/add_key.sh GEMINI_API_KEY")
             sys.exit(1)
+        listed = set()
         for cl in llm.clients:
             print(f"== {cl.name}: model(s) {getattr(cl, 'models', getattr(cl, 'model', ''))}")
             try:
                 print("   reply:", cl.complete("Reply with the single word OK.", temperature=0.0, max_tokens=800).strip()[:40])
             except Exception as e:  # noqa: BLE001
                 print("   FAILED:", type(e).__name__, str(e)[:120])
-            if hasattr(cl, "list_models"):
+            prov = cl.name.split(":")[0]
+            if hasattr(cl, "list_models") and prov not in listed:
+                listed.add(prov)
                 try:
                     ids = cl.list_models()
-                    print("   some available models:", [m for m in ids if cl.name != "gemini" or "flash" in m][:12])
+                    print("   some available models:", [m for m in ids if prov != "gemini" or "flash" in m][:40])
                 except Exception as e:  # noqa: BLE001
                     print("   could not list models:", type(e).__name__)
     elif a.cmd == "export":

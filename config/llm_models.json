@@ -1,0 +1,68 @@
+{
+ "_comment": "Order = priority: Groq models first, then Gemini, then OpenRouter. A model that is pausing (tokens-per-minute pacing) is skipped for the next one, so nothing sits idle. Limits are set just under each provider's real free-tier limits (billing must stay disabled). rpd = requests/day, tpd = tokens/day (0 = not limited), tpm = tokens/minute (0 = not limited), max_out = max tokens per reply (prompt + max_out must fit under tpm). Groq values are from console.groq.com/settings/limits (30 RPM, 1K RPD, 8K TPM, 200K TPD per model). gemini-3.5-flash-lite values are from AI Studio (15 RPM, 250K TPM, 500 RPD); the other Gemini rows are UNVERIFIED conservative guesses - read your own limits at aistudio.google.com/rate-limit and edit. A provider without its *_API_KEY in /root/rsi.env is skipped. Verify names with: python3 -m rsi llm-test",
+ "models": [
+  {
+   "provider": "groq",
+   "model": "openai/gpt-oss-120b",
+   "rpd": 950,
+   "tpd": 190000,
+   "tpm": 7800,
+   "max_out": 4500,
+   "min_interval": 2.5
+  },
+  {
+   "provider": "groq",
+   "model": "openai/gpt-oss-20b",
+   "rpd": 950,
+   "tpd": 190000,
+   "tpm": 7800,
+   "max_out": 4500,
+   "min_interval": 2.5
+  },
+  {
+   "provider": "groq",
+   "model": "qwen/qwen3.8-27b",
+   "rpd": 950,
+   "tpd": 190000,
+   "tpm": 7800,
+   "max_out": 4500,
+   "min_interval": 2.5
+  },
+  {
+   "provider": "gemini",
+   "model": "gemini-3-flash-preview",
+   "rpd": 200,
+   "tpd": 0,
+   "tpm": 0,
+   "max_out": 8192,
+   "min_interval": 6
+  },
+  {
+   "provider": "gemini",
+   "model": "gemini-3.5-flash-lite",
+   "rpd": 480,
+   "tpd": 0,
+   "tpm": 240000,
+   "max_out": 8192,
+   "min_interval": 4.5
+  },
+  {
+   "provider": "gemini",
+   "model": "gemini-3.1-flash-lite",
+   "rpd": 200,
+   "tpd": 0,
+   "tpm": 0,
+   "max_out": 8192,
+   "min_interval": 6
+  },
+  {
+   "provider": "openrouter",
+   "model": "openrouter/free",
+   "rpd": 45,
+   "tpd": 0,
+   "tpm": 0,
+   "max_out": 4500,
+   "min_interval": 3
+  }
+ ]
+}
