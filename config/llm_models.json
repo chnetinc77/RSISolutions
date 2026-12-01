@@ -1,5 +1,5 @@
 {
- "_comment": "Order = priority (strong, scarce models first; bulk models last). A model that is pausing (per-minute pacing) is skipped for the next one. Limits are set just under each provider's real free-tier limits as read from the provider pages (billing must stay disabled). rpd = requests/day, tpd = tokens/day (0 = not limited), tpm = tokens/minute (0 = not limited), max_out = max tokens per reply (prompt + max_out must fit under tpm), min_interval = seconds between requests. VERIFIED from AI Studio: gemini-3-flash / 3.6-flash = 5 RPM, 20 RPD, 250K TPM; 3.5-flash-lite and 3.1-flash-lite = 15 RPM, 500 RPD, 250K TPM; Gemma 4 26B/31B = 30 RPM, 14.4K RPD, 16K TPM. gemini-3.5/3.7/3.8-flash rows were not visible: assumed the same as 3.6-flash. Gemma model ids are best guesses - check with: python3 -m rsi llm-test. A provider without its *_API_KEY in /root/rsi.env is skipped.",
+ "_comment": "Order = priority (strong, scarce models first; bulk models last). A model that is pausing (per-minute pacing) is skipped for the next one. Limits are set just under each provider's real free-tier limits as read from the provider pages (billing must stay disabled). rpd = requests/day, tpd = tokens/day (0 = not limited), tpm = tokens/minute (0 = not limited), max_out = max tokens per reply (prompt + max_out must fit under tpm), min_interval = seconds between requests. VERIFIED from AI Studio: gemini-3-flash / 3.6-flash = 5 RPM, 20 RPD, 250K TPM; 3.5-flash-lite and 3.1-flash-lite = 15 RPM, 500 RPD, 250K TPM; Gemma 4 26B/31B = 30 RPM, 14.4K RPD, 16K TPM. gemini-3.5/3.7/3.8-flash rows were not visible: assumed the same as 3.6-flash. Gemma ids confirmed from the model list: gemma-4-31b-it and gemma-4-26b-a4b-it. A provider without its *_API_KEY in /root/rsi.env is skipped.",
  "models": [
   {
    "provider": "groq",
@@ -102,7 +102,7 @@
   },
   {
    "provider": "gemini",
-   "model": "gemma-4-26b-it",
+   "model": "gemma-4-26b-a4b-it",
    "rpd": 14000,
    "tpd": 0,
    "tpm": 15000,

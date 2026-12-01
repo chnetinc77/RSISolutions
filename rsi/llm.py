@@ -62,6 +62,12 @@ class Usage:
         d["counts"][name] = d["counts"].get(name, 0) + 1
         self._save(d)
 
+    def exhaust(self, name):
+        """The provider itself reported a daily limit: treat this model as used up until tomorrow."""
+        d = self._load()
+        d["counts"][name] = 10 ** 9
+        self._save(d)
+
     def add_tokens(self, name, n):
         if n:
             d = self._load()
@@ -70,6 +76,11 @@ class Usage:
 
 
 UA = {"User-Agent": "rsi-solutions/0.2 (research agent; +https://github.com/chnetinc77/RSISolutions)"}   # some providers' firewalls reject Python's default agent (HTTP 403)
+
+
+def _is_daily_limit(raw: str) -> bool:
+    low = raw.lower().replace("_", " ")
+    return any(k in low for k in ("per day", "perday", "daily", "(tpd)", "(rpd)"))
 
 
 def _post(url, payload, headers, timeout=120):
@@ -105,11 +116,16 @@ class GeminiClient:
                 try:
                     out = _post(f"{self.base}/models/{model}:generateContent", body, {"x-goog-api-key": self.key})
                 except urllib.error.HTTPError as e:
+                    raw = ""
                     try:
-                        detail = json.loads(e.read().decode()).get("error", {}).get("message", "")[:160]
+                        raw = e.read().decode()
+                        detail = json.loads(raw).get("error", {}).get("message", "")[:160]
                     except Exception:  # noqa: BLE001
                         detail = ""
                     last_err = f"HTTP {e.code} {detail}".strip()
+                    if e.code == 429 and _is_daily_limit(raw):
+                        self.usage.exhaust(self.name)
+                        raise LLMBudget(f"{self.name}: provider reports its daily limit is reached") from None
                     if e.code in (429, 500, 502, 503, 504):      # rate limit / temporary overload: back off and retry
                         time.sleep(min(60, 10 * (attempt + 1)))
                         continue
@@ -160,11 +176,16 @@ class OpenAICompatClient:
                 out = _post(f"{self.base}/chat/completions", {"model": self.model, "messages": msgs, "temperature": temperature, "max_tokens": min(max_tokens, self.max_out)},
                             {"Authorization": f"Bearer {self.key}"})
             except urllib.error.HTTPError as e:
+                raw = ""
                 try:
-                    detail = json.loads(e.read().decode()).get("error", {}).get("message", "")[:140]
+                    raw = e.read().decode()
+                    detail = json.loads(raw).get("error", {}).get("message", "")[:140]
                 except Exception:  # noqa: BLE001
                     detail = ""
                 last_err = f"HTTP {e.code} {detail}".strip()
+                if e.code == 429 and _is_daily_limit(raw):
+                    self.usage.exhaust(self.name)
+                    raise LLMBudget(f"{self.name}: provider reports its daily limit is reached") from None
                 if e.code in (429, 500, 502, 503, 504):
                     time.sleep(min(60, 10 * (attempt + 1)))
                     continue

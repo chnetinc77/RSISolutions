@@ -241,6 +241,23 @@ class MultiProviderTests(unittest.TestCase):
         self.assertNotIn("systemInstruction", bodies[0]); self.assertIn("SYS", bodies[0]["contents"][0]["parts"][0]["text"])
         self.assertIn("systemInstruction", bodies[1])
 
+    def test_provider_daily_limit_429_exhausts_the_model_for_the_day(self):
+        from rsi.llm import OpenAICompatClient
+        hits = {"n": 0}
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a): pass
+            def do_POST(self):
+                hits["n"] += 1; self.rfile.read(int(self.headers["Content-Length"]))
+                body = json.dumps({"error": {"message": "Rate limit reached ... on tokens per day (TPD): Limit 200000, Used 199990"}}).encode()
+                self.send_response(429); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+        srv = HTTPServer(("127.0.0.1", 0), H); threading.Thread(target=srv.serve_forever, daemon=True).start()
+        u = Usage(os.path.join(tempfile.mkdtemp(), "u.json"))
+        c = OpenAICompatClient("g", "K", f"http://127.0.0.1:{srv.server_address[1]}", "m", u, cap=100, min_interval=0)
+        with self.assertRaises(LLMBudget): c.complete("x")
+        with self.assertRaises(LLMBudget): c.complete("x")
+        srv.shutdown()
+        self.assertEqual(hits["n"], 1)                       # not retried, and not asked again after the provider said "daily limit"
+
     def test_pacing_model_is_skipped_for_a_ready_one(self):
         class Pausing:
             name = "slow"; calls = 0

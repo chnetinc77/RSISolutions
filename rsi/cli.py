@@ -139,7 +139,7 @@ def main(argv=None):
             try:
                 print("   reply:", cl.complete("Reply with the single word OK.", temperature=0.0, max_tokens=800).strip()[:40])
             except Exception as e:  # noqa: BLE001
-                print("   FAILED:", type(e).__name__, str(e)[:120])
+                print("   FAILED:", type(e).__name__, str(e)[:300])
             prov = cl.name.split(":")[0]
             if hasattr(cl, "list_models") and prov not in listed:
                 listed.add(prov)
