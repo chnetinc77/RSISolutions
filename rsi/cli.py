@@ -38,6 +38,7 @@ def main(argv=None):
     sub.add_parser("export")
     li = sub.add_parser("lean-index", help="index open formalised Erdős problems from a formal-conjectures clone")
     li.add_argument("--repo", default=os.environ.get("RSI_LEAN_PROJECT", "/home/rsi/formal-conjectures"))
+    li.add_argument("--control", action="store_true", help="index small already-proven lemmas (positive control) instead of open problems")
     sub.add_parser("llm-test", help="check the free LLM API key(s) work (prints no secrets)")
     pb = sub.add_parser("publish", help="write web/data/state.json for the static Vercel dashboard")
     pb.add_argument("--out", default=os.path.join(ROOT, "web", "data")); pb.add_argument("--push", action="store_true"); pb.add_argument("--live", action="store_true", help="push to the live-data branch instead")
@@ -124,9 +125,13 @@ def main(argv=None):
             else:
                 print("no changes to push")
     elif a.cmd == "lean-index":
-        from .lean import index_repo
-        n = index_repo(a.repo, os.path.join(ROOT, "lean_challenges", "index.json"))
-        print(f"indexed {n} open challenges")
+        from .lean import index_control, index_repo
+        if a.control:
+            n = index_control(a.repo, os.path.join(ROOT, "lean_challenges", "control_index.json"))
+            print(f"indexed {n} proven control lemmas")
+        else:
+            n = index_repo(a.repo, os.path.join(ROOT, "lean_challenges", "index.json"))
+            print(f"indexed {n} open challenges")
     elif a.cmd == "llm-test":
         from .llm import build_llm_from_env
         llm = build_llm_from_env()

@@ -21,6 +21,7 @@ from rsi.problem import Arm, ClaimSpec, ExperimentResult, Problem, Report
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 INDEX = os.path.join(ROOT, "lean_challenges", "index.json")
+CONTROL_INDEX = os.path.join(ROOT, "lean_challenges", "control_index.json")
 PROOFS = os.path.join(ROOT, "proofs")
 MAX_PER_ARM = 3
 SWEEP = "first | decide | omega | norm_num | simp | aesop | tauto | linarith"
@@ -37,9 +38,9 @@ def get_llm():
     return _llm
 
 
-def load_index():
+def load_index(path=None):
     try:
-        with open(INDEX) as f:
+        with open(path or INDEX) as f:
             d = json.load(f)
         return d["repo"], {c["id"]: c for c in d["challenges"]}
     except Exception:  # noqa: BLE001
@@ -53,7 +54,7 @@ def _prompt(ch, feedback=None, skeleton=False):
             "ending with a complete argument that uses those steps. At most 4 `sorry`s.") if skeleton else \
            "Write the complete proof."
     fb = f"\nYour previous attempt failed with these Lean errors; fix them:\n{feedback[:1800]}\n" if feedback else ""
-    return (f"Prove this Lean 4 theorem (Mathlib is imported). It is an open research problem; give your best attempt.\n"
+    return (f"Prove this Lean 4 theorem (Mathlib is imported). Give your best attempt.\n"
             f"Definitions in the file before the theorem:\n```lean\n{ch['context'][-3000:]}\n```\n"
             f"Theorem:\n```lean\ntheorem {ch['name']} {ch['statement']} := by\n```\n{ans}{task}\n"
             f"Reply with ONE ```lean code block containing ONLY the tactic lines that follow `:= by` (no theorem statement, "
@@ -75,6 +76,7 @@ class FormalErdos(Problem):
                  "only kernel-accepted proofs are kept, and each still needs human review of the statement and novelty before any claim.")
     source = "google-deepmind/formal-conjectures (FormalConjectures/ErdosProblems); erdosproblems.com"
     replayable = False
+    index_path = None
     prize = {"reward": "Varies by problem; most open formalised problems carry no cash prize (check erdosproblems.com for each)",
              "terms_verified": False,
              "status": "Free-tier models are much weaker than the frontier systems that have solved a few of these. A verified proof is a candidate only."}
@@ -89,7 +91,7 @@ class FormalErdos(Problem):
         ]
 
     def plan(self, ctx, arm, tuned, scale):
-        _, idx = load_index()
+        _, idx = load_index(self.index_path)
         att, done = ctx.get("attempts", {}), set(ctx.get("candidate_ids", []))
         pool = [c for c in idx.values() if c["id"] not in done and att.get(c["id"], {}).get(arm.name, 0) < MAX_PER_ARM]
         if not pool:
@@ -186,7 +188,7 @@ class FormalErdos(Problem):
     def run(self, params, seed):
         def none(msg, sleep=0, counted=False, cid=None):
             return ExperimentResult(msg, {"progress": 0.0}, {"challenge": cid, "proven": False, "counted": counted}, extra={"sleep": sleep})
-        repo, idx = load_index()
+        repo, idx = load_index(self.index_path)
         if not params.get("challenge") or not idx:
             return none("no eligible challenge (run `python3 -m rsi lean-index`, or all attempts are used up)", 1800)
         if not lean.lean_available():
@@ -219,7 +221,7 @@ class FormalErdos(Problem):
         if claim.kind != "proof":
             return []
         ev = claim.evidence
-        repo, idx = load_index()
+        repo, idx = load_index(self.index_path)
         ch = idx[ev["challenge"]]
         text = open(os.path.join(repo, ch["file"]), encoding="utf-8").read()
         reports = []
@@ -250,7 +252,7 @@ class FormalErdos(Problem):
             ctx.mem.add_event(self.id, "Auditor", "alert", f"LEAN-VERIFIED PROOF CANDIDATE for {d['challenge']} - human review required (statement fidelity, novelty)")
 
     def status(self, ctx):
-        _, idx = load_index()
+        _, idx = load_index(self.index_path)
         att = ctx.get("attempts", {})
         llm = get_llm()
         usage = Usage(os.path.join(ROOT, "memory", "llm_usage.json"))
@@ -261,5 +263,39 @@ class FormalErdos(Problem):
                 "lean_ready": lean.lean_available()}
 
 
+class Calibration(FormalErdos):
+    """Positive control: re-prove small lemmas that are ALREADY proven in the same repository (proof blanked out).
+    If the pipeline cannot do these, zero results on open problems say nothing about difficulty."""
+    id = "erdos_calibration"
+    title = "Calibration: re-prove known small lemmas (positive control)"
+    statement = ("Small lemmas from the formalised Erdős files whose proofs exist; the proof is hidden and the AI must re-prove them. "
+                 "Measures whether the whole AI-to-Lean pipeline works at all.")
+    source = "google-deepmind/formal-conjectures (proven textbook/undergraduate lemmas)"
+    prize = {"reward": "None - this is a test, not a research claim", "terms_verified": True, "status": "Control experiment"}
+    index_path = CONTROL_INDEX
+
+    def commit(self, ctx, params, result):
+        d = result.deterministic
+        if not d.get("challenge") or not d.get("counted"):
+            return
+        att = ctx.get("attempts", {})
+        a = att.setdefault(d["challenge"], {})
+        a[params["arm"]] = a.get(params["arm"], 0) + 1
+        ctx.set("attempts", att)
+        if d.get("proven") and result.extra.get("claim_statuses") == ["formally_checked_pending_human_review"]:
+            solved = ctx.get("solved", [])
+            if d["challenge"] not in solved:
+                solved.append(d["challenge"])
+            ctx.set("solved", solved)
+            ctx.set("candidate_ids", solved)
+            ctx.mem.add_event(self.id, "Auditor", "calibration", f"CONTROL PASSED: re-proved {d['challenge']} ({params['arm']}) - the pipeline works end to end")
+
+    def status(self, ctx):
+        st = super().status(ctx)
+        st.pop("proof_candidates", None)
+        st["control_lemmas_reproved"] = len(ctx.get("solved", []))
+        return st
+
+
 def get_problems():
-    return [FormalErdos()]
+    return [FormalErdos(), Calibration()]

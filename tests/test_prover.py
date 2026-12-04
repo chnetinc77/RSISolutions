@@ -169,6 +169,65 @@ class LLMClientTests(unittest.TestCase):
         srv.shutdown()
 
 
+CTL_SAMPLE = """module
+public import FormalConjecturesUtil
+namespace Erdos2
+
+@[category textbook, AMS 5]
+theorem small_add (n : Nat) : n + 0 = n := by exact Nat.add_zero n
+
+@[category undergraduate, AMS 5]
+theorem two_step (a b : Nat) : a + b = b + a := by
+  intro_unused
+  omega
+
+end Erdos2
+"""
+
+
+class CalibrationTests(unittest.TestCase):
+    def test_control_index_blanks_known_proofs_and_pipeline_reproves_them(self):
+        d, repo, index = make_env()
+        with open(os.path.join(repo, "FormalConjectures", "ErdosProblems", "2.lean"), "w") as f:
+            f.write(CTL_SAMPLE)
+        ctl = os.path.join(d, "control.json")
+        self.assertEqual(lean.index_control(repo, ctl), 2)
+        prob = load_problems(os.path.join(ROOT, "problems"))["erdos_calibration"]
+        prob.index_path = ctl
+        mod = sys.modules[type(prob).__module__]; mod.PROOFS = os.path.join(d, "proofs")
+        mem = Memory(":memory:"); eng = Engine(mem, {prob.id: prob}, target_seconds=5)
+        llm = MockLLM(["```lean\nsimp\n```"]); mod.get_llm = lambda: llm
+        o = eng.step(prob.id, force_arm="llm_direct")
+        self.assertEqual(o["claims"], ["formally_checked_pending_human_review"])
+        self.assertTrue(Ctx(mem, prob.id).get("solved"))
+        self.assertTrue(mem.rows("SELECT * FROM events WHERE kind='calibration'"))
+        saved = open(json.loads(mem.rows("SELECT evidence FROM claims")[0]["evidence"])["lean_file"]).read()
+        self.assertNotIn("Nat.add_zero", saved)                                   # the attacked lemma's original proof was replaced
+        self.assertIn("theorem small_add (n : Nat) : n + 0 = n := by\n  simp", saved)
+
+
+class RefundTests(unittest.TestCase):
+    def test_server_errors_do_not_use_up_the_daily_allowance(self):
+        import rsi.llm as L
+        from rsi.llm import OpenAICompatClient
+        state = {"n": 0}
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a): pass
+            def do_POST(self):
+                state["n"] += 1; self.rfile.read(int(self.headers["Content-Length"]))
+                ok = state["n"] >= 3
+                body = json.dumps({"choices": [{"message": {"content": "fine"}}], "usage": {"total_tokens": 10}} if ok else {"error": {"message": "high demand"}}).encode()
+                self.send_response(200 if ok else 503); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+        srv = HTTPServer(("127.0.0.1", 0), H); threading.Thread(target=srv.serve_forever, daemon=True).start()
+        u = Usage(os.path.join(tempfile.mkdtemp(), "u.json")); real_sleep = L.time.sleep; L.time.sleep = lambda s: None
+        try:
+            c = OpenAICompatClient("m", "K", f"http://127.0.0.1:{srv.server_address[1]}", "x", u, cap=50, min_interval=0)
+            self.assertEqual(c.complete("hi"), "fine")
+        finally:
+            L.time.sleep = real_sleep; srv.shutdown()
+        self.assertEqual(state["n"], 3); self.assertEqual(u.count("m"), 1)     # two 503s were refunded; only the real request counts
+
+
 class MultiProviderTests(unittest.TestCase):
     def test_openai_compatible_client_and_env_build(self):
         from rsi.llm import OpenAICompatClient, build_llm_from_env

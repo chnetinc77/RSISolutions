@@ -10,3 +10,4 @@ update_*.sh
 .live-data.lock
 lean_challenges/index.json
 memory/llm_usage.json
+lean_challenges/control_index.json

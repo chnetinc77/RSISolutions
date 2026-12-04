@@ -62,6 +62,13 @@ class Usage:
         d["counts"][name] = d["counts"].get(name, 0) + 1
         self._save(d)
 
+    def refund(self, name):
+        """A request that never reached the model (5xx, network error) must not use up the daily allowance."""
+        d = self._load()
+        if 0 < d["counts"].get(name, 0) < 10 ** 8:
+            d["counts"][name] -= 1
+            self._save(d)
+
     def exhaust(self, name):
         """The provider itself reported a daily limit: treat this model as used up until tomorrow."""
         d = self._load()
@@ -127,6 +134,8 @@ class GeminiClient:
                         self.usage.exhaust(self.name)
                         raise LLMBudget(f"{self.name}: provider reports its daily limit is reached") from None
                     if e.code in (429, 500, 502, 503, 504):      # rate limit / temporary overload: back off and retry
+                        if e.code != 429:
+                            self.usage.refund(self.name)
                         time.sleep(min(60, 10 * (attempt + 1)))
                         continue
                     if e.code in (400, 404):
@@ -134,6 +143,7 @@ class GeminiClient:
                     raise LLMError(f"gemini {last_err}") from None
                 except Exception as e:  # noqa: BLE001
                     last_err = type(e).__name__
+                    self.usage.refund(self.name)
                     time.sleep(5)
                     continue
                 used = int((out.get("usageMetadata") or {}).get("totalTokenCount") or 0)
@@ -187,11 +197,14 @@ class OpenAICompatClient:
                     self.usage.exhaust(self.name)
                     raise LLMBudget(f"{self.name}: provider reports its daily limit is reached") from None
                 if e.code in (429, 500, 502, 503, 504):
+                    if e.code != 429:
+                        self.usage.refund(self.name)
                     time.sleep(min(60, 10 * (attempt + 1)))
                     continue
                 raise LLMError(f"{self.name} {last_err}") from None
             except Exception as e:  # noqa: BLE001
                 last_err = type(e).__name__
+                self.usage.refund(self.name)
                 time.sleep(5)
                 continue
             used = int((out.get("usage") or {}).get("total_tokens") or 0)

@@ -63,6 +63,66 @@ def parse_file(text: str) -> list[dict]:
     return out
 
 
+_CTL_ATTR = re.compile(r"@\[category (?:textbook|undergraduate|API)[^\]]*\]\s*(?:theorem|lemma)\s+([^\s:(\[{]+)")
+
+
+def parse_proven(text: str, max_lines: int = 14) -> list[dict]:
+    """Small already-PROVEN lemmas (positive controls). 'terminal' spans `:= by` plus the existing proof, so
+    splice() replaces the real proof with the model's attempt; the statement text is untouched."""
+    out = []
+    for m in _CTL_ATTR.finditer(text):
+        t = re.compile(r":=\s*by\b").search(text, m.end())
+        if not t:
+            continue
+        statement = text[m.end():t.start()].strip()
+        if "theorem " in statement or "lemma " in statement or "answer(" in statement:
+            continue
+        eol = text.find("\n", t.end())
+        end = len(text) if eol < 0 else eol
+        first = text[t.end():end]
+        pos = end + 1
+        body = [first] if first.strip() else []
+        while pos < len(text):
+            e2 = text.find("\n", pos)
+            e2 = len(text) if e2 < 0 else e2
+            ln = text[pos:e2]
+            if ln.strip() and not ln.startswith(" "):
+                break
+            if ln.strip():
+                body.append(ln)
+                end = e2
+            pos = e2 + 1
+        if not 1 <= len(body) <= max_lines or any(re.search(r"\bsorry\b", b) for b in body):
+            continue
+        stack = []
+        for line in text[:m.start()].splitlines():
+            a, b = re.match(r"\s*namespace\s+(\S+)", line), re.match(r"\s*end\s+(\S+)", line)
+            if a:
+                stack.append(a.group(1))
+            elif b and stack and stack[-1] == b.group(1):
+                stack.pop()
+        name = m.group(1)
+        out.append({"name": name, "full_name": ".".join(stack + [name]) if stack else name, "statement": statement,
+                    "terminal": [t.start(), end], "has_answer": False, "context": text[:m.start()][-3500:]})
+    return out
+
+
+def index_control(repo: str, out_json: str, subdir="FormalConjectures/ErdosProblems") -> int:
+    base = os.path.join(repo, subdir)
+    items = []
+    for fn in sorted(os.listdir(base), key=lambda s: (len(s), s)):
+        if fn.endswith(".lean"):
+            with open(os.path.join(base, fn), encoding="utf-8") as fh:
+                text = fh.read()
+            for c in parse_proven(text):
+                items.append({"id": f"{fn[:-5]}:{c['name']}", "file": os.path.join(subdir, fn), **c,
+                              "file_sha": hashlib.sha256(text.encode()).hexdigest()[:16]})
+    os.makedirs(os.path.dirname(os.path.abspath(out_json)), exist_ok=True)
+    with open(out_json, "w") as f:
+        json.dump({"repo": repo, "challenges": items}, f)
+    return len(items)
+
+
 def index_repo(repo: str, out_json: str, subdir="FormalConjectures/ErdosProblems") -> int:
     base = os.path.join(repo, subdir)
     items = []
