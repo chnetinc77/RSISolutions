@@ -206,6 +206,24 @@ class CalibrationTests(unittest.TestCase):
         self.assertIn("theorem small_add (n : Nat) : n + 0 = n := by\n  simp", saved)
 
 
+class BenchmarkTests(unittest.TestCase):
+    def test_benchmark_ranks_models_by_pass_rate(self):
+        d, repo, index = make_env()
+        with open(os.path.join(repo, "FormalConjectures", "ErdosProblems", "2.lean"), "w") as f:
+            f.write(CTL_SAMPLE)
+        ctl = os.path.join(d, "control.json"); lean.index_control(repo, ctl)
+        prob = load_problems(os.path.join(ROOT, "problems"))["erdos_calibration"]; prob.index_path = ctl
+        class Good(MockLLM):
+            name = "good"
+            def complete(self, *a, **k): return "```lean\nsimp\n```"
+        class Bad(MockLLM):
+            name = "bad"
+            def complete(self, *a, **k): return "```lean\nBAD_PROOF\n```"
+        rows = prob.benchmark([Bad([]), Good([])], n=2)
+        self.assertEqual([r["model"] for r in rows], ["good", "bad"])
+        self.assertEqual((rows[0]["passed"], rows[0]["tries"]), (2, 2)); self.assertEqual(rows[1]["passed"], 0)
+
+
 class RefundTests(unittest.TestCase):
     def test_server_errors_do_not_use_up_the_daily_allowance(self):
         import rsi.llm as L

@@ -16,7 +16,7 @@ import os
 import re
 
 from rsi import lean
-from rsi.llm import LLMBudget, LLMError, Usage, build_llm_from_env
+from rsi.llm import FailoverLLM, LLMBudget, LLMError, Usage, build_llm_from_env
 from rsi.problem import Arm, ClaimSpec, ExperimentResult, Problem, Report
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -289,6 +289,35 @@ class Calibration(FormalErdos):
             ctx.set("solved", solved)
             ctx.set("candidate_ids", solved)
             ctx.mem.add_event(self.id, "Auditor", "calibration", f"CONTROL PASSED: re-proved {d['challenge']} ({params['arm']}) - the pipeline works end to end")
+
+    def benchmark(self, clients, n=8, repair_rounds=0, temperature=0.4):
+        """Pass rate of each model on the SAME known lemmas (spread over easy..harder). Uses real quota and real Lean."""
+        import time as _t
+        repo, idx = load_index(self.index_path)
+        ordered = sorted(idx.values(), key=lambda c: len(c["statement"]))
+        step = max(1, len(ordered) // max(1, n))
+        chosen = ordered[::step][:n]
+        g = globals()
+        old, rows = g["get_llm"], []
+        try:
+            for c in clients:
+                g["get_llm"] = (lambda c=c: FailoverLLM([c]))
+                row = {"model": getattr(c, "name", "?"), "tries": 0, "passed": 0, "errors": 0, "seconds": 0.0}
+                for k, ch in enumerate(chosen):
+                    with open(os.path.join(repo, ch["file"]), encoding="utf-8") as fh:
+                        text = fh.read()
+                    t0 = _t.time()
+                    try:
+                        out = self._direct({"repair_rounds": repair_rounds, "temperature": temperature}, text, ch, 1000 + k)
+                        row["tries"] += 1
+                        row["passed"] += 1 if out["proven"] else 0
+                    except (LLMBudget, LLMError):
+                        row["errors"] += 1
+                    row["seconds"] += _t.time() - t0
+                rows.append(row)
+        finally:
+            g["get_llm"] = old
+        return sorted(rows, key=lambda r: (-r["passed"], r["errors"]))
 
     def status(self, ctx):
         st = super().status(ctx)

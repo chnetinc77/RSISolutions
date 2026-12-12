@@ -39,6 +39,9 @@ def main(argv=None):
     li = sub.add_parser("lean-index", help="index open formalised Erdős problems from a formal-conjectures clone")
     li.add_argument("--repo", default=os.environ.get("RSI_LEAN_PROJECT", "/home/rsi/formal-conjectures"))
     li.add_argument("--control", action="store_true", help="index small already-proven lemmas (positive control) instead of open problems")
+    bn = sub.add_parser("bench", help="measure each free model's pass rate on known lemmas (uses quota and Lean)")
+    bn.add_argument("--n", type=int, default=8); bn.add_argument("--only", default="", help="only models whose name contains this text")
+    bn.add_argument("--repair", type=int, default=0)
     sub.add_parser("llm-test", help="check the free LLM API key(s) work (prints no secrets)")
     pb = sub.add_parser("publish", help="write web/data/state.json for the static Vercel dashboard")
     pb.add_argument("--out", default=os.path.join(ROOT, "web", "data")); pb.add_argument("--push", action="store_true"); pb.add_argument("--live", action="store_true", help="push to the live-data branch instead")
@@ -132,6 +135,14 @@ def main(argv=None):
         else:
             n = index_repo(a.repo, os.path.join(ROOT, "lean_challenges", "index.json"))
             print(f"indexed {n} open challenges")
+    elif a.cmd == "bench":
+        from .llm import build_llm_from_env
+        llm = build_llm_from_env()
+        cal = problems["erdos_calibration"]
+        clients = [cl for cl in llm.clients if a.only in cl.name]
+        print(f"benchmarking {len(clients)} models on {a.n} known lemmas each (repair rounds: {a.repair}) ...", flush=True)
+        for r in cal.benchmark(clients, a.n, a.repair):
+            print(f"{r['model']:44s} passed {r['passed']}/{r['tries']}  errors {r['errors']}  avg {r['seconds'] / max(1, r['tries'] + r['errors']):.0f}s")
     elif a.cmd == "llm-test":
         from .llm import build_llm_from_env
         llm = build_llm_from_env()

@@ -180,6 +180,15 @@ class LiveRemoteTests(unittest.TestCase):
             os.environ.pop("RSI_LIVE_REMOTE", None)
 
 
+class CalibrationHiddenTests(unittest.TestCase):
+    def test_control_results_are_not_shown_as_public_claims(self):
+        mem = Memory(":memory:")
+        mem.add_claim("erdos_calibration", 1, "proof", "control lemma re-proved", {})
+        mem.add_claim("toy_goldbach", 2, "evidence", "real claim", {})
+        s = snapshot(mem, {})
+        self.assertEqual([c["problem_id"] for c in s["claims"]], ["toy_goldbach"])
+
+
 class DashboardTests(unittest.TestCase):
     def test_api(self):
         d = tempfile.mkdtemp(); db = os.path.join(d, "m.sqlite"); mem = Memory(db)

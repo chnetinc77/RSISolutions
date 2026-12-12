@@ -29,7 +29,7 @@ def snapshot(mem: Memory, problems: dict) -> dict:
                       "performance": performance(mem, pid, base),
                       "best_series": mem.rows("SELECT ts, value FROM metrics WHERE problem_id=? AND name='best_C' ORDER BY id DESC LIMIT 300", (pid,))[::-1],
                       "series": mem.rows("SELECT ts, name, value FROM metrics WHERE problem_id=? AND name LIKE 'rate:%' ORDER BY id DESC LIMIT 200", (pid,))[::-1]})
-    claims = mem.rows("SELECT * FROM claims ORDER BY id DESC LIMIT 25")
+    claims = mem.rows("SELECT * FROM claims WHERE problem_id != 'erdos_calibration' ORDER BY id DESC LIMIT 25")   # control-test results are not discoveries
     for c in claims:
         c["verifications"] = mem.rows("SELECT verifier, verdict FROM verifications WHERE claim_id=?", (c["id"],))
         c["evidence"] = c["evidence"][:200]
