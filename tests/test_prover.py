@@ -344,9 +344,13 @@ class MultiProviderTests(unittest.TestCase):
         self.assertEqual(f.complete("x"), "fast"); self.assertEqual(Pausing.calls, 0)        # the ready model went first
         self.assertEqual(FailoverLLM([Pausing()]).complete("x"), "slow")                     # but a pausing one is still used if alone
 
-    def test_default_config_order_is_groq_then_gemini_then_openrouter(self):
-        order = [m["provider"] for m in json.load(open(os.path.join(ROOT, "config", "llm_models.json")))["models"]]
-        self.assertEqual(order[:3], ["groq"] * 3); self.assertEqual(order[-1], "openrouter"); self.assertTrue(set(order[3:-1]) == {"gemini"})
+    def test_default_config_puts_benchmark_winners_first_and_excludes_zero_scorers(self):
+        cfg = json.load(open(os.path.join(ROOT, "config", "llm_models.json")))
+        names = [m["model"] for m in cfg["models"]]
+        self.assertEqual(names[:3], ["gemini-3.7-flash", "gemini-3.5-flash", "gemini-3.8-flash"])
+        self.assertEqual(len(names), len(set(names)))
+        disabled = {m["model"] for m in cfg["_disabled"]}
+        self.assertTrue(disabled and not (disabled & set(names)))                    # nothing is both enabled and disabled
 
     def test_default_config_file_is_valid(self):
         cfg = json.load(open(os.path.join(ROOT, "config", "llm_models.json")))["models"]
